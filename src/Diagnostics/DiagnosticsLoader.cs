@@ -556,7 +556,9 @@ static partial class Program
 
                                             Type rmType = typeof(DiagnosticMainForm).Assembly.GetType("Vcc.Vida.DiagSwdl.ResourceManager.ResourceManager");
 
-                                            if (rmType == null) rmType = typeof(Vcc.Vida.DiagSwdl.Workflow.VehicleInformation.VehicleInformationWF).Assembly.GetType("Vcc.Vida.DiagSwdl.ResourceManager.ResourceManager");
+                                            if (rmType == null) rmType = FindResourceManagerType();
+
+                                            if (rmType == null) throw new InvalidOperationException("Vcc.Vida.DiagSwdl.ResourceManager.ResourceManager type not found (ResourceManager.DLL)");
 
                                             MethodInfo miGetStr = rmType.GetMethod("GetString", new Type[] { typeof(string) });
 
@@ -618,7 +620,7 @@ static partial class Program
 
                                     {
 
-                                        Console.WriteLine("[Launcher] GetOtherCustomerSymptoms failed: " + exOther.InnerException);
+                                        Console.WriteLine("[Launcher] GetOtherCustomerSymptoms failed: " + (exOther.InnerException ?? exOther));
 
                                     }
 

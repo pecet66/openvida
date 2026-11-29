@@ -19,6 +19,19 @@ using Vcc.Vida.DiagSwdl.UI.Diagnostics;
 
 static partial class Program
 {
+    // The type lives in VIDA's ResourceManager.DLL, which neither UI nor Workflow assemblies contain.
+    static Type FindResourceManagerType()
+    {
+        const string typeName = "Vcc.Vida.DiagSwdl.ResourceManager.ResourceManager";
+        foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Type t = asm.GetType(typeName, false);
+            if (t != null) return t;
+        }
+        try { return Assembly.Load("ResourceManager").GetType(typeName, false); }
+        catch (Exception) { return null; }
+    }
+
     static void ExecuteVehicleReadout(DiagnosticMainForm diag)
     {
             try
@@ -317,7 +330,9 @@ static partial class Program
 
                                             Type rmType = typeof(DiagnosticMainForm).Assembly.GetType("Vcc.Vida.DiagSwdl.ResourceManager.ResourceManager");
 
-                                            if (rmType == null) rmType = typeof(Vcc.Vida.DiagSwdl.Workflow.VehicleInformation.VehicleInformationWF).Assembly.GetType("Vcc.Vida.DiagSwdl.ResourceManager.ResourceManager");
+                                            if (rmType == null) rmType = FindResourceManagerType();
+
+                                            if (rmType == null) throw new InvalidOperationException("Vcc.Vida.DiagSwdl.ResourceManager.ResourceManager type not found (ResourceManager.DLL)");
 
                                             MethodInfo miGetStr = rmType.GetMethod("GetString", new Type[] { typeof(string) });
 
@@ -379,7 +394,7 @@ static partial class Program
 
                                     {
 
-                                        Console.WriteLine("[Launcher] GetOtherCustomerSymptoms failed: " + exOther.InnerException);
+                                        Console.WriteLine("[Launcher] GetOtherCustomerSymptoms failed: " + (exOther.InnerException ?? exOther));
 
                                     }
 
