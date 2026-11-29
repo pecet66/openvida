@@ -378,7 +378,7 @@ static partial class Program
 
                                         {
 
-                                            PropertyInfo piHex = dtcObj.GetType().GetProperty("HexCode");
+                                            PropertyInfo piHex = dtcObj.GetType().GetProperty("Value") ?? dtcObj.GetType().GetProperty("RawValue");
 
                                             PropertyInfo piSymp = dtcObj.GetType().GetProperty("SymptomId");
 
