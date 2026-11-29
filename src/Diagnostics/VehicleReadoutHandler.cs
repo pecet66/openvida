@@ -28,8 +28,7 @@ static partial class Program
             Type t = asm.GetType(typeName, false);
             if (t != null) return t;
         }
-        try { return Assembly.Load("ResourceManager").GetType(typeName, false); }
-        catch (Exception) { return null; }
+        return Assembly.Load("ResourceManager").GetType(typeName, false);
     }
 
     static void ExecuteVehicleReadout(DiagnosticMainForm diag)
