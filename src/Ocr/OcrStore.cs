@@ -131,6 +131,42 @@ static class OcrStore
         return pdfs;
     }
 
+    // Publications that already carry at least one OCR sidecar, regardless of whether
+    // the source PDF is still present. The MCP search uses this so an index survives
+    // (and can be served even if) the PDF books are moved or deleted.
+    public static List<string> ListIndexedPublications(string usEngRoot)
+    {
+        var pubs = new List<string>();
+        if (string.IsNullOrEmpty(usEngRoot) || !Directory.Exists(usEngRoot)) return pubs;
+
+        foreach (string dir in Directory.GetDirectories(usEngRoot))
+        {
+            string pubId = Path.GetFileName(dir);
+            string ocrDir = Path.Combine(Path.Combine(dir, "images"), OcrFolderName);
+            if (!Directory.Exists(ocrDir)) continue;
+            try
+            {
+                if (Directory.GetFiles(ocrDir, "*.ocr.txt").Length > 0) pubs.Add(pubId);
+            }
+            catch { }
+        }
+        pubs.Sort(StringComparer.OrdinalIgnoreCase);
+        return pubs;
+    }
+
+    // Publication IDs are plain directory names under US_Eng (e.g. "39180202"). They are
+    // user-supplied in MCP tool arguments, so reject anything that could escape the tree.
+    public static bool IsValidPublicationId(string publicationId)
+    {
+        if (string.IsNullOrEmpty(publicationId) || publicationId.Length > 64) return false;
+        foreach (char c in publicationId)
+        {
+            bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
     // -------------------------------------------------------------
     // VIDA GRAPHIC CACHE
     // -------------------------------------------------------------
@@ -241,14 +277,21 @@ static class OcrStore
             Match m = PageMarkerRegex.Match(line);
             if (m.Success)
             {
-                if (current != null)
+                // A marker with an unparseable (e.g. overflowing) page number is corrupt
+                // data: skip the line but keep reading, so one bad line cannot take the
+                // whole sidecar down.
+                int pageNumber;
+                if (int.TryParse(m.Groups[1].Value, out pageNumber))
                 {
-                    current.Text = FinalizeText(currentText.ToString());
-                    pages.Add(current);
+                    if (current != null)
+                    {
+                        current.Text = FinalizeText(currentText.ToString());
+                        pages.Add(current);
+                    }
+                    current = new OcrPageData();
+                    current.Number = pageNumber;
+                    currentText = new StringBuilder();
                 }
-                current = new OcrPageData();
-                current.Number = int.Parse(m.Groups[1].Value);
-                currentText = new StringBuilder();
                 continue;
             }
             if (current != null) currentText.AppendLine(line);

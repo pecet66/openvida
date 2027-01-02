@@ -24,8 +24,11 @@ static class OcrIndexTests
             TestSyntheticPdfExtraction(tempRoot);
             TestNonPdfInput();
             TestSidecarRoundTrip(tempRoot);
+            TestSidecarResilience(tempRoot);
             TestCacheFileName();
             TestPublicationTree(tempRoot);
+            TestListIndexedPublications(tempRoot);
+            TestPublicationIdValidation();
             TestFinalizeText();
         }
         finally
@@ -103,6 +106,43 @@ static class OcrIndexTests
         Check(OcrStore.ReadHeaderField(path, "missing") == null, "sidecar missing header field", "expected null", "(null)");
     }
 
+    // Regression: a corrupt page marker (overflowing page number) must not take
+    // the whole sidecar down, and CRLF + non-ASCII content must round-trip.
+    private static void TestSidecarResilience(string tempRoot)
+    {
+        string path = Path.Combine(tempRoot, "overflow.ocr.txt");
+        var sb = new StringBuilder();
+        sb.AppendLine("# OpenVIDA OCR index");
+        sb.AppendLine("# publication: 99999999");
+        sb.AppendLine("=== PAGE 1 ===");
+        sb.AppendLine("first page");
+        sb.AppendLine("=== PAGE 99999999999999 ===");
+        sb.AppendLine("garbage after broken marker");
+        sb.AppendLine("=== PAGE 3 ===");
+        sb.AppendLine("third page");
+        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+
+        List<OcrStore.OcrPageData> pages = OcrStore.ReadPageTextFile(path);
+        Equal(pages.Count.ToString(), "overflow marker skipped, valid pages kept", "2");
+        if (pages.Count >= 2)
+        {
+            Equal(pages[0].Number.ToString(), "first valid page number", "1");
+            Equal(pages[1].Number.ToString(), "third valid page number", "3");
+            Has(pages[1].Text, "page after broken marker keeps its content", "third page");
+        }
+
+        string crlfPath = Path.Combine(tempRoot, "crlf.ocr.txt");
+        string content = "# OpenVIDA OCR index\r\n# publication: 11111111\r\n=== PAGE 1 ===\r\nzałącznik A, przewód BU-BN\r\n=== PAGE 2 ===\r\nostrzeżenie SRS\r\n";
+        File.WriteAllText(crlfPath, content, new UTF8Encoding(false));
+        List<OcrStore.OcrPageData> crlfPages = OcrStore.ReadPageTextFile(crlfPath);
+        Equal(crlfPages.Count.ToString(), "crlf sidecar page count", "2");
+        if (crlfPages.Count >= 2)
+        {
+            Equal(crlfPages[0].Text, "crlf sidecar polish text", "załącznik A, przewód BU-BN");
+            Equal(crlfPages[1].Text, "crlf sidecar second page", "ostrzeżenie SRS");
+        }
+    }
+
     private static void TestCacheFileName()
     {
         string a = OcrStore.SafeCacheFileName(@"img\8f3a2b.png");
@@ -114,6 +154,46 @@ static class OcrIndexTests
         Check(a.EndsWith(".txt", StringComparison.OrdinalIgnoreCase), "cache name extension", "expected .txt suffix", a);
         foreach (char ic in Path.GetInvalidFileNameChars())
             Check(a.IndexOf(ic) < 0, "cache name has no invalid char '" + ic + "'", "character must not appear", a);
+
+        string trav = OcrStore.SafeCacheFileName(@"..\..\evil.png");
+        Check(trav.IndexOf('\\') < 0 && trav.IndexOf('/') < 0, "cache name blocks path traversal", "no separators allowed", trav);
+    }
+
+    // Regression: MCP search enumerates indexed sidecars even when the source PDF
+    // is gone, while the indexer keeps using the PDF-based publication list.
+    private static void TestListIndexedPublications(string tempRoot)
+    {
+        string usEng = Path.Combine(tempRoot, "US_Indexed");
+        string pubA = Path.Combine(usEng, "12121212", "images", "ocr");
+        Directory.CreateDirectory(pubA);
+        File.WriteAllText(Path.Combine(pubA, "12121212.ocr.txt"), "# x\n=== PAGE 1 ===\ntext\n");
+
+        string pubB = Path.Combine(usEng, "34343434", "images"); // PDF but no sidecars
+        Directory.CreateDirectory(pubB);
+        File.WriteAllText(Path.Combine(pubB, "34343434.pdf"), "dummy");
+
+        Directory.CreateDirectory(Path.Combine(usEng, "56565656")); // nothing at all
+
+        List<string> indexed = OcrStore.ListIndexedPublications(usEng);
+        Equal(indexed.Count.ToString(), "indexed publications count (sidecar present, PDF optional)", "1");
+        if (indexed.Count > 0) Equal(indexed[0], "indexed publication entry", "12121212");
+
+        List<string> withPdfs = OcrStore.ListPublications(usEng);
+        Equal(withPdfs.Count.ToString(), "pdf-based list unchanged", "1");
+        if (withPdfs.Count > 0) Equal(withPdfs[0], "pdf-based entry", "34343434");
+    }
+
+    private static void TestPublicationIdValidation()
+    {
+        Check(OcrStore.IsValidPublicationId("39180202"), "numeric pub id valid", "expected true", "true");
+        Check(OcrStore.IsValidPublicationId("3974202"), "7-digit pub id valid", "expected true", "true");
+        Check(OcrStore.IsValidPublicationId("ABC-12_x"), "alnum with dash/underscore valid", "expected true", "true");
+        Check(!OcrStore.IsValidPublicationId(""), "empty pub id rejected", "expected false", "false");
+        Check(!OcrStore.IsValidPublicationId("../../evil"), "dot-dot traversal rejected", "expected false", "false");
+        Check(!OcrStore.IsValidPublicationId(@"..\..\x"), "backslash traversal rejected", "expected false", "false");
+        Check(!OcrStore.IsValidPublicationId("a b"), "space rejected", "expected false", "false");
+        Check(!OcrStore.IsValidPublicationId("39.18"), "dot rejected", "expected false", "false");
+        Check(!OcrStore.IsValidPublicationId(new string('9', 65)), "overlong id rejected", "expected false", "false");
     }
 
     private static void TestPublicationTree(string tempRoot)

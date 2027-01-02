@@ -958,6 +958,11 @@ class VidaMcpServer
     private static string ToolGetWiringSchematic(string component, string publicationId, bool includePageText)
     {
         if (string.IsNullOrEmpty(publicationId)) publicationId = "39180202";
+        if (!OcrStore.IsValidPublicationId(publicationId))
+            return "Invalid publication_id '" + publicationId + "'. Use a numeric EWD publication ID (e.g. '39180202').";
+        if (string.IsNullOrWhiteSpace(component))
+            return "Provide a non-empty 'component' to search for (e.g. '1/1', 'alternator', 'glow plug relay').";
+
         string usEng = GetEwdUsEngRoot();
         string ewdPath = !string.IsNullOrEmpty(usEng)
             ? Path.Combine(OcrStore.EwdImagesDir(usEng, publicationId), publicationId + "_nav.tsv")
@@ -1147,16 +1152,24 @@ class VidaMcpServer
         if (string.IsNullOrEmpty(usEng))
             return "EWD wiring diagrams are not installed (wiring_diagrams\\US_Eng not found), so no page text can be searched.";
 
+        if (!string.IsNullOrEmpty(publicationId) && !OcrStore.IsValidPublicationId(publicationId))
+            return "Invalid publication_id '" + publicationId + "'. Use a numeric EWD publication ID (e.g. '39180202').";
+
+        string kindNorm = string.IsNullOrEmpty(kind) ? "all" : kind.Trim().ToLowerInvariant();
+        if (kindNorm != "all" && kindNorm != "schematic" && kindNorm != "placement")
+            return "Invalid kind '" + kind + "'. Use 'schematic', 'placement' or 'all'.";
+
         var candidates = new List<KeyValuePair<string, string>>();
         if (!string.IsNullOrEmpty(publicationId))
         {
-            AddOcrCandidates(candidates, usEng, publicationId, kind);
+            AddOcrCandidates(candidates, usEng, publicationId, kindNorm);
             if (candidates.Count == 0)
                 return "No OCR index found for publication " + publicationId + ". Build it first: index_ocr_data.bat (or VidaOcrIndexer.exe index-ewd --pub " + publicationId + ").";
         }
         else
         {
-            foreach (string pub in OcrStore.ListPublications(usEng)) AddOcrCandidates(candidates, usEng, pub, kind);
+            // Enumerate what is actually indexed (sidecar-based), not what has PDFs present.
+            foreach (string pub in OcrStore.ListIndexedPublications(usEng)) AddOcrCandidates(candidates, usEng, pub, kindNorm);
             if (candidates.Count == 0)
                 return "No OCR index found for any EWD publication. Build it first: index_ocr_data.bat (or VidaOcrIndexer.exe index-ewd).";
         }
@@ -1164,6 +1177,13 @@ class VidaMcpServer
         string[] words = (query ?? "").Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0)
             return "Provide a non-empty query (all words must appear on the same page).";
+
+        // Phrase bonus: pages where the query words appear in order, adjacent or
+        // separated only by whitespace, are much more likely to be the intended match
+        // than pages that merely contain every word somewhere.
+        var phraseParts = new List<string>();
+        foreach (string word in words) phraseParts.Add(Regex.Escape(word.ToLowerInvariant()));
+        Regex phrase = new Regex(string.Join(@"\s+", phraseParts.ToArray()), RegexOptions.Compiled);
 
         var hits = new List<EwdTextHit>();
         foreach (KeyValuePair<string, string> candidate in candidates)
@@ -1196,6 +1216,7 @@ class VidaMcpServer
                     score += CountOccurrences(lower, w);
                 }
                 if (!allWordsFound) continue;
+                if (phrase.IsMatch(lower)) score += 10;
 
                 hits.Add(new EwdTextHit
                 {
@@ -1248,13 +1269,19 @@ class VidaMcpServer
     private static string ToolGetEwdPageText(string publicationId, int page, string kind)
     {
         if (string.IsNullOrEmpty(publicationId)) publicationId = "39180202";
+        if (!OcrStore.IsValidPublicationId(publicationId))
+            return "Invalid publication_id '" + publicationId + "'. Use a numeric EWD publication ID (e.g. '39180202').";
         if (page <= 0) return "Provide a positive 1-based page number.";
+
+        string kindNorm = string.IsNullOrEmpty(kind) ? "schematic" : kind.Trim().ToLowerInvariant();
+        if (kindNorm != "schematic" && kindNorm != "placement")
+            return "Invalid kind '" + kind + "'. Use 'schematic' or 'placement'.";
 
         string usEng = GetEwdUsEngRoot();
         if (string.IsNullOrEmpty(usEng))
             return "EWD wiring diagrams are not installed (wiring_diagrams\\US_Eng not found), so no page text can be read.";
 
-        bool placement = string.Equals(kind, "placement", StringComparison.OrdinalIgnoreCase);
+        bool placement = kindNorm == "placement";
         string ocrFile = placement
             ? OcrStore.PlacementOcrPath(usEng, publicationId)
             : OcrStore.SchematicOcrPath(usEng, publicationId);
@@ -1277,7 +1304,15 @@ class VidaMcpServer
             sb.AppendLine("*Source: `" + source + "`" + (string.IsNullOrEmpty(engine) ? "" : " — engine: " + engine) + "*");
         sb.AppendLine();
 
-        List<OcrStore.OcrPageData> pages = OcrStore.ReadPageTextFile(ocrFile);
+        List<OcrStore.OcrPageData> pages;
+        try
+        {
+            pages = OcrStore.ReadPageTextFile(ocrFile);
+        }
+        catch (Exception ex)
+        {
+            return "Could not read the OCR index file for publication " + publicationId + ": " + ex.Message;
+        }
         OcrStore.OcrPageData hit = pages.Find(delegate(OcrStore.OcrPageData p) { return p.Number == page; });
         if (hit == null)
         {

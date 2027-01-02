@@ -179,7 +179,7 @@ static class VidaOcrIndexer
                 string pdfPath = Path.Combine(OcrStore.EwdImagesDir(usEng, pub), pdfName);
                 string ocrPath = OcrStore.EwdOcrPathForPdf(usEng, pub, pdfName);
 
-                if (File.Exists(ocrPath) && !force)
+                if (File.Exists(ocrPath) && !force && !NeedsReindex(pdfPath, ocrPath))
                 {
                     pdfsSkipped++;
                     continue;
@@ -193,6 +193,12 @@ static class VidaOcrIndexer
                 catch (Exception ex)
                 {
                     Console.WriteLine("[WARN] " + pub + "\\" + pdfName + ": extraction failed: " + ex.Message);
+                    continue;
+                }
+
+                if (pages.Count == 0)
+                {
+                    Console.WriteLine("[WARN] " + pub + "\\" + pdfName + ": no PDF pages found - the file is corrupted or not a PDF. No sidecar written (will be retried next run).");
                     continue;
                 }
 
@@ -237,6 +243,20 @@ static class VidaOcrIndexer
         Console.WriteLine();
         Console.WriteLine("VidaMcp can now serve: search_ewd_page_text, get_ewd_page_text, get_wiring_schematic(include_page_text).");
         return 0;
+    }
+
+    // True when the source PDF changed after the sidecar was written, so the
+    // sidecar is stale and must be re-extracted.
+    private static bool NeedsReindex(string pdfPath, string ocrPath)
+    {
+        try
+        {
+            return File.GetLastWriteTime(pdfPath) > File.GetLastWriteTime(ocrPath);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // -------------------------------------------------------------
