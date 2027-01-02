@@ -87,6 +87,7 @@ Before opening a Pull Request, please ensure your changes adhere to these archit
   - `src/Hardware/`: J2534 DiCE communication, live voltage polling, and connection state.
   - `src/Documents/`: Repair manuals, service procedures, and HTML/WebView2 renderers.
   - `src/Tabs/`: Tab page implementations (Vehicle Comm, Wiring Diagrams, Manuals, EPC).
+  - `src/Ocr/`: Offline OCR data layer shared by `VidaMcp.exe` and the indexer CLI — pure C# PDF text-layer extractor (`PdfTextExtractor.cs`), optional Tesseract-OCR wrapper, sidecar storage (`OcrStore.cs`) and the `VidaOcrIndexer.cs` CLI (compiled to the gitignored `tools/vida-ocr/` build directory by `build.bat`).
   - `src/Installer/`: Standalone self-contained Windows setup engine (`OpenVidaSetup.cs`).
 - **No Java / JBoss Dependencies**: Never reintroduce dependencies on JBoss, Java runtimes, or external web services. OpenVIDA runs 100% locally.
 
@@ -102,7 +103,7 @@ Before opening a Pull Request, please ensure your changes adhere to these archit
 ### 4. Build & Verify Locally
 Always verify that your code compiles cleanly and passes automated tests:
 ```cmd
-# 1. Compile all binaries (Diagnostics, MCP Bridge, Installer)
+# 1. Compile all binaries (Diagnostics, MCP Bridge, OCR indexer, Installer)
 build.bat
 
 # 2. Run automated test sequence
@@ -110,6 +111,9 @@ VIDA\jboss\standalone\deployments\VidaEar.ear\VidaWeb.war\Diagnostics\VidaLaunch
 
 # 3. Run MCP VIN decoder tests (no VIDA DLLs, database or vehicle required)
 mcp\vida-mcp\tests\run_vin_decoder_tests.bat
+
+# 4. Run OCR data-layer tests (no VIDA data, database or Tesseract required)
+tests\run_ocr_tests.bat
 ```
 
 ---

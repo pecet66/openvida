@@ -44,7 +44,7 @@ if exist "%ICON%" (
 
 pushd "%DIAG_DIR%"
 
-echo [1/4] Compiling DummyIsoView.dll (CGM Vector Network Renderer)...
+echo [1/5] Compiling DummyIsoView.dll (CGM Vector Network Renderer)...
 "%CSC%" /nologo /platform:x86 /target:library ^
     /out:DummyIsoView_new.dll ^
     /r:Interop.ISOVIEWXLib.dll ^
@@ -58,7 +58,7 @@ if errorlevel 1 (
 )
 move /y DummyIsoView_new.dll DummyIsoView.dll >nul 2>&1
 
-echo [2/4] Compiling VidaLauncher.exe from modular src\ files...
+echo [2/5] Compiling VidaLauncher.exe from modular src\ files...
 "%CSC%" /nologo /platform:x86 /target:exe /win32icon:vida_icon.ico ^
     /out:VidaLauncher_new.exe ^
     /r:UI.dll ^
@@ -107,7 +107,7 @@ if errorlevel 1 (
 )
 popd
 
-echo [3/4] Compiling VidaMcp.exe (MCP Bridge)...
+echo [3/5] Compiling VidaMcp.exe (MCP Bridge)...
 pushd "%~dp0mcp\vida-mcp"
 "%CSC%" /nologo /platform:x86 /target:exe ^
     /out:VidaMcp_new.exe ^
@@ -118,6 +118,8 @@ pushd "%~dp0mcp\vida-mcp"
     /r:System.Web.dll ^
     VidaMcp.cs ^
     VinDecoder.cs ^
+    "%SRC_DIR%\Ocr\OcrStore.cs" ^
+    "%SRC_DIR%\Ocr\TesseractOcr.cs" ^
     "%SRC_DIR%\Core\VersionInfo.cs"
 if not errorlevel 1 (
     move /y VidaMcp_new.exe VidaMcp.exe >nul 2>&1
@@ -129,7 +131,29 @@ if not errorlevel 1 (
 )
 popd
 
-echo [4/4] Packaging Payload ^& Compiling OpenVidaSetup.exe (Standalone Installer)...
+echo [4/5] Compiling VidaOcrIndexer.exe (OCR data layer indexer)...
+if not exist "%~dp0tools\vida-ocr" mkdir "%~dp0tools\vida-ocr"
+"%CSC%" /nologo /platform:anycpu /target:exe ^
+    /out:"%~dp0tools\vida-ocr\VidaOcrIndexer_new.exe" ^
+    /r:System.Data.dll ^
+    /r:System.IO.Compression.dll ^
+    /r:System.IO.Compression.FileSystem.dll ^
+    "%SRC_DIR%\Ocr\OcrStore.cs" ^
+    "%SRC_DIR%\Ocr\TesseractOcr.cs" ^
+    "%SRC_DIR%\Ocr\PdfTextExtractor.cs" ^
+    "%SRC_DIR%\Ocr\VidaOcrIndexer.cs" ^
+    "%SRC_DIR%\Core\VersionInfo.cs"
+if not errorlevel 1 (
+    move /y "%~dp0tools\vida-ocr\VidaOcrIndexer_new.exe" "%~dp0tools\vida-ocr\VidaOcrIndexer.exe" >nul 2>&1
+    if errorlevel 1 (
+        taskkill /f /im VidaOcrIndexer.exe >nul 2>&1
+        powershell -NoProfile -Command "Start-Sleep -Milliseconds 400"
+        move /y "%~dp0tools\vida-ocr\VidaOcrIndexer_new.exe" "%~dp0tools\vida-ocr\VidaOcrIndexer.exe" >nul 2>&1
+    )
+)
+if exist "%~dp0tools\vida-ocr\VidaOcrIndexer_new.exe" del /q "%~dp0tools\vida-ocr\VidaOcrIndexer_new.exe" >nul 2>&1
+
+echo [5/5] Packaging Payload ^& Compiling OpenVidaSetup.exe (Standalone Installer)...
 if exist "%~dp0OpenVidaPayload.zip" del /f /q "%~dp0OpenVidaPayload.zip" >nul 2>&1
 "%~dp0tools\7z.exe" a -tzip "%~dp0OpenVidaPayload.zip" ^
     "VIDA\jboss\standalone\deployments\VidaEar.ear\VidaWeb.war\Diagnostics\VidaLauncher.exe" ^
@@ -141,6 +165,7 @@ if exist "%~dp0OpenVidaPayload.zip" del /f /q "%~dp0OpenVidaPayload.zip" >nul 2>
     "VIDA\jboss\standalone\deployments\VidaEar.ear\VidaWeb.war\Diagnostics\vida_icon.ico" ^
     "VIDA\commToolInformation.xml" ^
     "mcp\vida-mcp\VidaMcp.exe" ^
+    "tools\vida-ocr\VidaOcrIndexer.exe" ^
     "assets\vida_icon.ico" ^
     "assets\ewd_nav_index.zip" ^
     "VERSION" ^
@@ -149,6 +174,7 @@ if exist "%~dp0OpenVidaPayload.zip" del /f /q "%~dp0OpenVidaPayload.zip" >nul 2>
     "DiCE\Tools\*" ^
     "run_diagnostics.bat" ^
     "Vida.bat" ^
+    "index_ocr_data.bat" ^
     "restart_sql.bat" ^
     "enable_sql_tcp.bat" ^
     "repair_sql_users.ps1" ^

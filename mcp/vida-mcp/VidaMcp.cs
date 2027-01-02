@@ -247,7 +247,8 @@ class VidaMcpServer
                     { "properties", new Dictionary<string, object>
                         {
                             { "component", new Dictionary<string, object> { { "type", "string" }, { "description", "Component code or keyword (e.g. '1/1', '10/1', 'alternator', 'glow plug', 'throttle', 'wiper relay')." } } },
-                            { "publication_id", new Dictionary<string, object> { { "type", "string" }, { "description", "Optional EWD publication ID (default '39180202' for 2011 V70/XC70)." } } }
+                            { "publication_id", new Dictionary<string, object> { { "type", "string" }, { "description", "Optional EWD publication ID (default '39180202' for 2011 V70/XC70)." } } },
+                            { "include_page_text", new Dictionary<string, object> { { "type", "boolean" }, { "description", "Optional: append the OCR/extracted text of the matched schematic pages (default false). Requires the EWD text index (index_ocr_data.bat)." } } }
                         }
                     },
                     { "required", new string[] { "component" } }
@@ -309,6 +310,66 @@ class VidaMcpServer
             }
         });
 
+        // 12. search_ewd_page_text (OCR data layer)
+        list.Add(new Dictionary<string, object>
+        {
+            { "name", "search_ewd_page_text" },
+            { "description", "Full-text search across the OCR/extracted text of every page of the Volvo Electronic Wiring Diagrams (EWD) PDF books (schematic and component placement books). Finds wire colors, connector/pin IDs, splice and ground points, signal names and labels printed inside the diagrams (works offline). Requires the text index built once by VidaOcrIndexer (index_ocr_data.bat)." },
+            { "inputSchema", new Dictionary<string, object>
+                {
+                    { "type", "object" },
+                    { "properties", new Dictionary<string, object>
+                        {
+                            { "query", new Dictionary<string, object> { { "type", "string" }, { "description", "Search keywords; every word must appear on a page (e.g. 'ground point G101', 'alternator LIN', 'splice S203', 'red/white')." } } },
+                            { "publication_id", new Dictionary<string, object> { { "type", "string" }, { "description", "Optional EWD publication ID (e.g. '39180202'). Omit to search all indexed publications." } } },
+                            { "kind", new Dictionary<string, object> { { "type", "string" }, { "description", "Optional book filter: 'schematic', 'placement' or 'all' (default 'all')." } } },
+                            { "limit", new Dictionary<string, object> { { "type", "integer" }, { "description", "Maximum number of page hits to return (default 8)." } } }
+                        }
+                    },
+                    { "required", new string[] { "query" } }
+                }
+            }
+        });
+
+        // 13. get_ewd_page_text (OCR data layer)
+        list.Add(new Dictionary<string, object>
+        {
+            { "name", "get_ewd_page_text" },
+            { "description", "Returns the full OCR/extracted text of one specific page of an EWD wiring-diagram PDF (schematic book or component placement book), e.g. to read every wire, connector and pin label on a circuit page (works offline)." },
+            { "inputSchema", new Dictionary<string, object>
+                {
+                    { "type", "object" },
+                    { "properties", new Dictionary<string, object>
+                        {
+                            { "page", new Dictionary<string, object> { { "type", "integer" }, { "description", "1-based page number within the book (as reported by search_ewd_page_text or get_wiring_schematic)." } } },
+                            { "publication_id", new Dictionary<string, object> { { "type", "string" }, { "description", "Optional EWD publication ID (default '39180202')." } } },
+                            { "kind", new Dictionary<string, object> { { "type", "string" }, { "description", "Optional book selector: 'schematic' (default) or 'placement' (LOP book)." } } }
+                        }
+                    },
+                    { "required", new string[] { "page" } }
+                }
+            }
+        });
+
+        // 14. ocr_vida_graphic (OCR data layer)
+        list.Add(new Dictionary<string, object>
+        {
+            { "name", "ocr_vida_graphic" },
+            { "description", "Returns the OCR text of a graphic embedded in a VIDA workshop document (torque tables, adjustment illustrations, wiring pictures). Uses the pre-built OCR cache and, when the cache entry is missing and Tesseract-OCR is installed, recognizes the image on demand (works offline)." },
+            { "inputSchema", new Dictionary<string, object>
+                {
+                    { "type", "object" },
+                    { "properties", new Dictionary<string, object>
+                        {
+                            { "graphic_path", new Dictionary<string, object> { { "type", "string" }, { "description", "Path of the graphic as referenced inside the document XML, e.g. 'img\\8f3a2b.png' or a <graphic><href> value." } } },
+                            { "refresh", new Dictionary<string, object> { { "type", "boolean" }, { "description", "Optional: re-run OCR even when a cached result exists (default false)." } } }
+                        }
+                    },
+                    { "required", new string[] { "graphic_path" } }
+                }
+            }
+        });
+
         return list;
     }
 
@@ -345,7 +406,23 @@ class VidaMcpServer
             case "get_wiring_schematic":
                 string comp = args.ContainsKey("component") ? args["component"].ToString() : "";
                 string pub = args.ContainsKey("publication_id") ? args["publication_id"].ToString() : "39180202";
-                return ToolGetWiringSchematic(comp, pub);
+                bool includePageText = args.ContainsKey("include_page_text") && Convert.ToBoolean(args["include_page_text"]);
+                return ToolGetWiringSchematic(comp, pub, includePageText);
+            case "search_ewd_page_text":
+                string ocrQuery = args.ContainsKey("query") ? args["query"].ToString() : "";
+                string ocrPub = args.ContainsKey("publication_id") ? args["publication_id"].ToString() : null;
+                string ocrKind = args.ContainsKey("kind") ? args["kind"].ToString() : "all";
+                int ocrLimit = args.ContainsKey("limit") ? Convert.ToInt32(args["limit"]) : 8;
+                return ToolSearchEwdPageText(ocrQuery, ocrPub, ocrKind, ocrLimit);
+            case "get_ewd_page_text":
+                int ewdPage = args.ContainsKey("page") ? Convert.ToInt32(args["page"]) : 0;
+                string pagePub = args.ContainsKey("publication_id") ? args["publication_id"].ToString() : "39180202";
+                string pageKind = args.ContainsKey("kind") ? args["kind"].ToString() : "schematic";
+                return ToolGetEwdPageText(pagePub, ewdPage, pageKind);
+            case "ocr_vida_graphic":
+                string graphicPath = args.ContainsKey("graphic_path") ? args["graphic_path"].ToString() : "";
+                bool graphicRefresh = args.ContainsKey("refresh") && Convert.ToBoolean(args["refresh"]);
+                return ToolOcrVidaGraphic(graphicPath, graphicRefresh);
             case "search_parts_catalog":
                 string partQ = args.ContainsKey("query") ? args["query"].ToString() : "";
                 int partLimit = args.ContainsKey("limit") ? Convert.ToInt32(args["limit"]) : 10;
@@ -876,22 +953,19 @@ class VidaMcpServer
     }
 
     // -------------------------------------------------------------
-    // TOOL 8: get_wiring_schematic (Offline TSV / EWD Index)
+    // TOOL 8: get_wiring_schematic (Offline TSV / EWD Index + OCR layer)
     // -------------------------------------------------------------
-    private static string ToolGetWiringSchematic(string component, string publicationId)
+    private static string ToolGetWiringSchematic(string component, string publicationId, bool includePageText)
     {
         if (string.IsNullOrEmpty(publicationId)) publicationId = "39180202";
-        string rootDir = AppDomain.CurrentDomain.BaseDirectory;
-        string ewdPath = Path.GetFullPath(Path.Combine(rootDir, @"..\..\VIDA\jboss\standalone\deployments\VidaEar.ear\VidaWeb.war\wiring_diagrams\US_Eng\" + publicationId + @"\images\" + publicationId + "_nav.tsv"));
+        string usEng = GetEwdUsEngRoot();
+        string ewdPath = !string.IsNullOrEmpty(usEng)
+            ? Path.Combine(OcrStore.EwdImagesDir(usEng, publicationId), publicationId + "_nav.tsv")
+            : null;
 
-        if (!File.Exists(ewdPath))
+        if (string.IsNullOrEmpty(ewdPath) || !File.Exists(ewdPath))
         {
-            ewdPath = Path.GetFullPath(Path.Combine(rootDir, @"VIDA\jboss\standalone\deployments\VidaEar.ear\VidaWeb.war\wiring_diagrams\US_Eng\" + publicationId + @"\images\" + publicationId + "_nav.tsv"));
-        }
-
-        if (!File.Exists(ewdPath))
-        {
-            return "Wiring diagram index for publication " + publicationId + " was not found at: " + ewdPath;
+            return "Wiring diagram index for publication " + publicationId + " was not found (expected under wiring_diagrams\\US_Eng\\" + publicationId + "\\images\\" + publicationId + "_nav.tsv).";
         }
 
         var sb = new StringBuilder();
@@ -903,6 +977,7 @@ class VidaMcpServer
         string compLower = (component ?? "").ToLowerInvariant().Trim();
         string[] lines = File.ReadAllLines(ewdPath, Encoding.UTF8);
         int matchCount = 0;
+        var matchedSchematicPages = new List<int>();
 
         foreach (string line in lines)
         {
@@ -921,6 +996,10 @@ class VidaMcpServer
                 string schemStr = schemPage != "0" ? "**Page " + schemPage + "**" : "-";
                 string placeStr = placePage != "0" ? "**Page " + placePage + "**" : "-";
                 sb.AppendLine(string.Format("| `{0}` | {1} | {2} | {3} |", code, desc, schemStr, placeStr));
+
+                int schemNum;
+                if (int.TryParse(schemPage, out schemNum) && schemNum > 0 && !matchedSchematicPages.Contains(schemNum))
+                    matchedSchematicPages.Add(schemNum);
             }
         }
 
@@ -936,6 +1015,410 @@ class VidaMcpServer
             sb.AppendLine(string.Format("Found **{0}** matching components. In OpenVIDA Wiring Diagrams tab, clicking either page immediately displays the interactive vector diagram.", matchCount));
         }
 
+        // OCR data layer: page text index built by VidaOcrIndexer (index_ocr_data.bat).
+        string schematicOcr = OcrStore.SchematicOcrPath(usEng, publicationId);
+        if (File.Exists(schematicOcr))
+        {
+            if (includePageText && matchedSchematicPages.Count > 0)
+                AppendEwdPageTexts(sb, usEng, publicationId, "schematic", matchedSchematicPages, 3, 4000);
+
+            sb.AppendLine();
+            sb.AppendLine("💡 *The text printed inside the EWD pages is indexed for full-text search: use `search_ewd_page_text` to find pages by wire/connector/signal keywords, or `get_ewd_page_text` to read a whole page. Pass `include_page_text: true` to this tool to append page text directly.*");
+        }
+        else
+        {
+            sb.AppendLine();
+            sb.AppendLine("💡 *Tip: run `index_ocr_data.bat` (or `tools\\vida-ocr\\VidaOcrIndexer.exe index-ewd`) once to build the EWD text index; afterwards `search_ewd_page_text` / `get_ewd_page_text` can search the printed content of every diagram page.*");
+        }
+
+        return sb.ToString();
+    }
+
+    // -------------------------------------------------------------
+    // OCR DATA LAYER HELPERS (shared by tools 8, 12, 13, 14)
+    // -------------------------------------------------------------
+
+    private static string GetEwdUsEngRoot()
+    {
+        foreach (string root in OcrStore.CandidateRoots(AppDomain.CurrentDomain.BaseDirectory))
+        {
+            string usEng = OcrStore.FindUsEngRoot(root);
+            if (!string.IsNullOrEmpty(usEng)) return usEng;
+        }
+        return null;
+    }
+
+    private static string GetInstallRoot()
+    {
+        foreach (string root in OcrStore.CandidateRoots(AppDomain.CurrentDomain.BaseDirectory))
+        {
+            if (Directory.Exists(OcrStore.VidaWebWarDir(root))) return root;
+        }
+        return null;
+    }
+
+    private static void AddOcrCandidates(List<KeyValuePair<string, string>> list, string usEng, string publicationId, string kind)
+    {
+        bool wantSchematic = string.IsNullOrEmpty(kind) || kind == "all" || kind == "schematic";
+        bool wantPlacement = string.IsNullOrEmpty(kind) || kind == "all" || kind == "placement";
+
+        if (wantSchematic)
+        {
+            string path = OcrStore.SchematicOcrPath(usEng, publicationId);
+            if (File.Exists(path)) list.Add(new KeyValuePair<string, string>(publicationId + "|schematic", path));
+        }
+        if (wantPlacement)
+        {
+            string path = OcrStore.PlacementOcrPath(usEng, publicationId);
+            if (File.Exists(path)) list.Add(new KeyValuePair<string, string>(publicationId + "|placement", path));
+        }
+    }
+
+    private static int CountOccurrences(string haystack, string needle)
+    {
+        int count = 0;
+        int idx = 0;
+        while ((idx = haystack.IndexOf(needle, idx, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            idx += needle.Length;
+        }
+        return count;
+    }
+
+    private static string BuildPageSnippet(string text, int matchIndex, int queryLength)
+    {
+        int start = Math.Max(0, matchIndex - 90);
+        int end = Math.Min(text.Length, matchIndex + Math.Max(queryLength, 1) + 90);
+        string snippet = text.Substring(start, end - start)
+            .Replace("\r", " ").Replace("\n", " ").Replace("|", "\\|");
+        snippet = Regex.Replace(snippet, @"\s{2,}", " ").Trim();
+        if (start > 0) snippet = "…" + snippet;
+        if (end < text.Length) snippet = snippet + "…";
+        return snippet;
+    }
+
+    private static void AppendEwdPageTexts(StringBuilder sb, string usEng, string publicationId, string kind,
+        List<int> pages, int maxPages, int maxCharsPerPage)
+    {
+        string ocrFile = kind == "placement"
+            ? OcrStore.PlacementOcrPath(usEng, publicationId)
+            : OcrStore.SchematicOcrPath(usEng, publicationId);
+        if (!File.Exists(ocrFile)) return;
+
+        List<OcrStore.OcrPageData> all = OcrStore.ReadPageTextFile(ocrFile);
+        int appended = 0;
+        sb.AppendLine();
+        sb.AppendLine("#### 📄 Extracted page text (" + kind + " book)");
+
+        foreach (int page in pages)
+        {
+            if (appended >= maxPages) break;
+            OcrStore.OcrPageData hit = all.Find(delegate(OcrStore.OcrPageData p) { return p.Number == page; });
+            if (hit == null || string.IsNullOrEmpty(hit.Text)) continue;
+            appended++;
+
+            string text = hit.Text;
+            if (text.Length > maxCharsPerPage) text = text.Substring(0, maxCharsPerPage) + " […]";
+            sb.AppendLine();
+            sb.AppendLine("**" + (kind == "placement" ? "Placement" : "Schematic") + " page " + page + ":**");
+            sb.AppendLine();
+            sb.AppendLine(text);
+        }
+        if (appended == 0) sb.AppendLine("*(No OCR text available for the matched pages.)*");
+    }
+
+    // -------------------------------------------------------------
+    // TOOL 12: search_ewd_page_text (OCR data layer)
+    // -------------------------------------------------------------
+    private class EwdTextHit
+    {
+        public string Publication;
+        public string Book;
+        public int Page;
+        public int Score;
+        public string Snippet;
+    }
+
+    private static string ToolSearchEwdPageText(string query, string publicationId, string kind, int limit)
+    {
+        if (limit <= 0) limit = 8;
+        string usEng = GetEwdUsEngRoot();
+        if (string.IsNullOrEmpty(usEng))
+            return "EWD wiring diagrams are not installed (wiring_diagrams\\US_Eng not found), so no page text can be searched.";
+
+        var candidates = new List<KeyValuePair<string, string>>();
+        if (!string.IsNullOrEmpty(publicationId))
+        {
+            AddOcrCandidates(candidates, usEng, publicationId, kind);
+            if (candidates.Count == 0)
+                return "No OCR index found for publication " + publicationId + ". Build it first: index_ocr_data.bat (or VidaOcrIndexer.exe index-ewd --pub " + publicationId + ").";
+        }
+        else
+        {
+            foreach (string pub in OcrStore.ListPublications(usEng)) AddOcrCandidates(candidates, usEng, pub, kind);
+            if (candidates.Count == 0)
+                return "No OCR index found for any EWD publication. Build it first: index_ocr_data.bat (or VidaOcrIndexer.exe index-ewd).";
+        }
+
+        string[] words = (query ?? "").Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+            return "Provide a non-empty query (all words must appear on the same page).";
+
+        var hits = new List<EwdTextHit>();
+        foreach (KeyValuePair<string, string> candidate in candidates)
+        {
+            string[] meta = candidate.Key.Split('|');
+            List<OcrStore.OcrPageData> pages;
+            try
+            {
+                pages = OcrStore.ReadPageTextFile(candidate.Value);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (OcrStore.OcrPageData page in pages)
+            {
+                if (string.IsNullOrEmpty(page.Text)) continue;
+                string lower = page.Text.ToLowerInvariant();
+
+                bool allWordsFound = true;
+                int score = 0;
+                int firstIndex = -1;
+                foreach (string word in words)
+                {
+                    string w = word.ToLowerInvariant();
+                    int idx = lower.IndexOf(w, StringComparison.Ordinal);
+                    if (idx < 0) { allWordsFound = false; break; }
+                    if (firstIndex < 0 || idx < firstIndex) firstIndex = idx;
+                    score += CountOccurrences(lower, w);
+                }
+                if (!allWordsFound) continue;
+
+                hits.Add(new EwdTextHit
+                {
+                    Publication = meta[0],
+                    Book = meta.Length > 1 ? meta[1] : "schematic",
+                    Page = page.Number,
+                    Score = score,
+                    Snippet = BuildPageSnippet(page.Text, firstIndex, query.Length)
+                });
+            }
+        }
+
+        hits.Sort(delegate(EwdTextHit a, EwdTextHit b)
+        {
+            if (a.Score != b.Score) return b.Score.CompareTo(a.Score);
+            int pub = string.Compare(a.Publication, b.Publication, StringComparison.OrdinalIgnoreCase);
+            if (pub != 0) return pub;
+            return a.Page.CompareTo(b.Page);
+        });
+        if (hits.Count > limit) hits = hits.GetRange(0, limit);
+
+        var sb = new StringBuilder();
+        sb.AppendLine(string.Format("### 🔍 EWD Page Text Search (OCR index): '{0}'", query));
+        sb.AppendLine();
+        if (hits.Count == 0)
+        {
+            sb.AppendLine("No indexed EWD page contains all of the query words: " + query);
+            sb.AppendLine();
+            sb.AppendLine("Tips:");
+            sb.AppendLine("- Try fewer or more generic keywords (every word must appear on the same page).");
+            sb.AppendLine("- Component codes/names are searched by `get_wiring_schematic`; this tool searches the text printed *inside* the diagram pages.");
+            return sb.ToString();
+        }
+
+        sb.AppendLine("| Publication | Book | Page | Matches | Snippet |");
+        sb.AppendLine("| :--- | :--- | :--- | :--- | :--- |");
+        foreach (EwdTextHit hit in hits)
+        {
+            sb.AppendLine(string.Format("| `{0}` | {1} | {2} | {3} | {4} |",
+                hit.Publication, hit.Book == "placement" ? "📍 placement" : "⚡ schematic", hit.Page, hit.Score, hit.Snippet));
+        }
+        sb.AppendLine();
+        sb.AppendLine(string.Format("Found **{0}** page(s) with matching text. Use `get_ewd_page_text` with the publication and page number to read the full page.", hits.Count));
+        return sb.ToString();
+    }
+
+    // -------------------------------------------------------------
+    // TOOL 13: get_ewd_page_text (OCR data layer)
+    // -------------------------------------------------------------
+    private static string ToolGetEwdPageText(string publicationId, int page, string kind)
+    {
+        if (string.IsNullOrEmpty(publicationId)) publicationId = "39180202";
+        if (page <= 0) return "Provide a positive 1-based page number.";
+
+        string usEng = GetEwdUsEngRoot();
+        if (string.IsNullOrEmpty(usEng))
+            return "EWD wiring diagrams are not installed (wiring_diagrams\\US_Eng not found), so no page text can be read.";
+
+        bool placement = string.Equals(kind, "placement", StringComparison.OrdinalIgnoreCase);
+        string ocrFile = placement
+            ? OcrStore.PlacementOcrPath(usEng, publicationId)
+            : OcrStore.SchematicOcrPath(usEng, publicationId);
+
+        var sb = new StringBuilder();
+        sb.AppendLine(string.Format("### 📄 EWD Pub {0} — {1} page {2}",
+            publicationId, placement ? "component placement (LOP)" : "schematic", page));
+        sb.AppendLine();
+
+        if (!File.Exists(ocrFile))
+        {
+            sb.AppendLine("No OCR index for publication " + publicationId + " (" + (placement ? "placement" : "schematic") + " book).");
+            sb.AppendLine("Build it first: index_ocr_data.bat (or VidaOcrIndexer.exe index-ewd --pub " + publicationId + ").");
+            return sb.ToString();
+        }
+
+        string source = OcrStore.ReadHeaderField(ocrFile, "source");
+        string engine = OcrStore.ReadHeaderField(ocrFile, "engine");
+        if (!string.IsNullOrEmpty(source))
+            sb.AppendLine("*Source: `" + source + "`" + (string.IsNullOrEmpty(engine) ? "" : " — engine: " + engine) + "*");
+        sb.AppendLine();
+
+        List<OcrStore.OcrPageData> pages = OcrStore.ReadPageTextFile(ocrFile);
+        OcrStore.OcrPageData hit = pages.Find(delegate(OcrStore.OcrPageData p) { return p.Number == page; });
+        if (hit == null)
+        {
+            sb.AppendLine(string.Format("Page {0} is not present in the index ({1} pages indexed).", page, pages.Count));
+            return sb.ToString();
+        }
+
+        const int cap = 30000;
+        string text = hit.Text ?? "";
+        if (text.Length > cap) text = text.Substring(0, cap) + "\n\n[... text truncated at " + cap + " characters ...]";
+        if (text.Trim().Length == 0)
+            sb.AppendLine("*(This page has no extractable text — it may be image-based.)*");
+        else
+            sb.AppendLine(text);
+        return sb.ToString();
+    }
+
+    // -------------------------------------------------------------
+    // TOOL 14: ocr_vida_graphic (OCR data layer)
+    // -------------------------------------------------------------
+    private static string ToolOcrVidaGraphic(string graphicPath, bool refresh)
+    {
+        if (string.IsNullOrEmpty(graphicPath))
+            return "Provide graphic_path (the graphic path/href as referenced inside the document XML, e.g. 'img\\8f3a2b.png').";
+
+        string root = GetInstallRoot();
+        if (string.IsNullOrEmpty(root))
+            return "OpenVIDA install root could not be located (VIDA\\jboss\\...\\VidaWeb.war missing), so graphic OCR is unavailable.";
+
+        string cachePath = OcrStore.GraphicCachePath(root, graphicPath);
+        if (File.Exists(cachePath) && !refresh)
+            return FormatGraphicOcr(graphicPath, File.ReadAllText(cachePath, Encoding.UTF8), "cached");
+
+        string tesseract = TesseractOcr.FindTesseract(root);
+        if (string.IsNullOrEmpty(tesseract))
+        {
+            return "No cached OCR text for '" + graphicPath + "' and Tesseract-OCR is not installed, so on-demand recognition is unavailable.\n\n" +
+                   "Install Tesseract-OCR (e.g. `winget install UB-Mannheim.TesseractOCR`), or pre-build the cache with `index_ocr_data.bat images` / `VidaOcrIndexer.exe index-images`.";
+        }
+
+        byte[] bytes = LoadGraphicBytes(graphicPath);
+        if (bytes == null || bytes.Length == 0)
+            return "Graphic '" + graphicPath + "' was not found in the imagerepository database.";
+
+        string tempFile = null;
+        try
+        {
+            string ext = Path.GetExtension(graphicPath);
+            if (string.IsNullOrEmpty(ext)) ext = ".png";
+            tempFile = Path.Combine(Path.GetTempPath(), "vida_mcp_ocr_" + Guid.NewGuid().ToString("N") + ext);
+            File.WriteAllBytes(tempFile, bytes);
+
+            string text = TesseractOcr.RecognizeFile(tesseract, tempFile, TesseractOcr.DefaultLanguage);
+            text = OcrStore.FinalizeText(text ?? "");
+
+            try
+            {
+                string dir = Path.GetDirectoryName(cachePath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                var cacheSb = new StringBuilder();
+                cacheSb.AppendLine("# OpenVIDA graphic OCR");
+                cacheSb.AppendLine("# source: " + graphicPath);
+                cacheSb.AppendLine("# engine: tesseract (on-demand)");
+                cacheSb.AppendLine("# generated: " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss") + "Z");
+                cacheSb.AppendLine(text);
+                File.WriteAllText(cachePath, cacheSb.ToString(), new UTF8Encoding(false));
+            }
+            catch
+            {
+                // Caching is best-effort; the recognized text is still returned.
+            }
+
+            return FormatGraphicOcr(graphicPath, text, "tesseract (on-demand)");
+        }
+        catch (Exception ex)
+        {
+            return "OCR failed for '" + graphicPath + "': " + ex.Message;
+        }
+        finally
+        {
+            try { if (tempFile != null && File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+        }
+    }
+
+    private static byte[] LoadGraphicBytes(string graphicPath)
+    {
+        string[] connStrings = new string[]
+        {
+            ConnStr.Replace("Database=master;", "Database=imagerepository;"),
+            @"Server=localhost\SQLEXPRESS;Database=imagerepository;Integrated Security=True"
+        };
+
+        foreach (string cs in connStrings)
+        {
+            try
+            {
+                // Short timeout so an unavailable SQL server fails fast and the next
+                // candidate (or the friendly error) is reached quickly.
+                using (var conn = new SqlConnection(cs.TrimEnd(';') + ";Connection Timeout=5;"))
+                {
+                    conn.Open();
+                    using (var cmd = conn.CreateCommand())
+                    {
+                        cmd.CommandText = "SELECT TOP 1 imageData FROM LocalizedGraphics WHERE path = @p OR path LIKE '%' + @p";
+                        cmd.Parameters.AddWithValue("@p", graphicPath);
+                        object obj = cmd.ExecuteScalar();
+                        if (obj != null && obj != DBNull.Value) return (byte[])obj;
+                        return null;
+                    }
+                }
+            }
+            catch
+            {
+                // Try the next candidate connection string.
+            }
+        }
+        return null;
+    }
+
+    private static string FormatGraphicOcr(string graphicPath, string cachedText, string mode)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("### 🖼️ VIDA graphic OCR: `" + graphicPath + "`");
+        sb.AppendLine();
+        sb.AppendLine("*Mode: " + mode + "*");
+        sb.AppendLine();
+
+        // Strip the cache header lines ("# ...") for display.
+        string body = cachedText ?? "";
+        var bodyLines = new List<string>();
+        foreach (string line in body.Replace("\r\n", "\n").Split('\n'))
+        {
+            if (line.StartsWith("#", StringComparison.Ordinal)) continue;
+            bodyLines.Add(line);
+        }
+        body = string.Join("\n", bodyLines.ToArray()).Trim();
+
+        if (body.Length == 0)
+            sb.AppendLine("*(No text could be recognized in this graphic — it may be a pure line drawing.)*");
+        else
+            sb.AppendLine(body);
         return sb.ToString();
     }
 

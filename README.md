@@ -139,7 +139,7 @@ OpenVIDA runs natively on modern 64-bit Windows 10 and Windows 11 without virtua
 
 OpenVIDA uses a **"Bring Your Own Data"** installation model via a single, self-contained **~4 MB Windows Setup Wizard (`OpenVidaSetup.exe`)**. 
 
-All OpenVIDA native binaries (`VidaLauncher.exe`, `DummyIsoView.dll`, `VidaMcp.exe`), the embedded extraction engine (`7z.exe` + `7z.dll`), the signed 64-bit Volvo DiCE USB driver, and the pre-indexed 54-publication EWD component navigation tables (`assets/ewd_nav_index.zip`) are compiled directly inside `OpenVidaSetup.exe`. You only need to point the installer to your VIDA 2014D data source and (optionally) the Electronic Wiring Diagrams archive.
+All OpenVIDA native binaries (`VidaLauncher.exe`, `DummyIsoView.dll`, `VidaMcp.exe`, `VidaOcrIndexer.exe`), the embedded extraction engine (`7z.exe` + `7z.dll`), the signed 64-bit Volvo DiCE USB driver, and the pre-indexed 54-publication EWD component navigation tables (`assets/ewd_nav_index.zip`) are compiled directly inside `OpenVidaSetup.exe`. You only need to point the installer to your VIDA 2014D data source and (optionally) the Electronic Wiring Diagrams archive.
 
 ### Step-by-Step Setup Procedure (`OpenVidaSetup.exe`)
 
@@ -325,10 +325,26 @@ Add the `vida-mcp` server definition to your client configuration file (e.g. `cl
 | **`lookup_dtc`** | `code` *(required)*, `language` *(optional)* | Searches factory knowledge base for DTC definitions, root causes, trigger conditions, and CarCom symptoms. |
 | **`search_repair_manual`** | `query` *(required)*, `limit` *(optional)* | Searches 68,000+ official Volvo workshop procedures by keyword (e.g. *"timing belt"*, *"alternator replacement"*). |
 | **`get_repair_document`** | `document_id` *(required)* | Retrieves full step-by-step repair instructions, tightening torque specifications, and safety warnings by Document ID. |
-| **`get_wiring_schematic`** | `component` *(required)*, `publication_id` *(optional)* | Searches Electronic Wiring Diagrams (EWD) by component name or code (e.g. `1/1` Battery, `10/1` Alternator, `4/56` CEM) returning both electrical schematic and physical placement pages. |
+| **`get_wiring_schematic`** | `component` *(required)*, `publication_id` *(optional)*, `include_page_text` *(optional)* | Searches Electronic Wiring Diagrams (EWD) by component name or code (e.g. `1/1` Battery, `10/1` Alternator, `4/56` CEM) returning both electrical schematic and physical placement pages; with `include_page_text: true` appends the extracted text of the matched diagram pages. |
 | **`search_parts_catalog`** | `query` *(required)*, `limit` *(optional)* | Searches the Electronic Parts Catalog (`EPC`) database for official Volvo part numbers, descriptions, unit types, and assembly groups. |
 | **`decode_vin`** | `vin` *(required)* | Decodes 17-character Volvo VINs into vehicle model series, model year, assembly plant, and serial number. |
 | **`list_ecus`** | `query` *(optional)* | Lists standard Volvo ECU abbreviations, full names, and system functions. |
+| **`search_ewd_page_text`** | `query` *(required)*, `publication_id` *(optional)*, `kind` *(optional)*, `limit` *(optional)* | Full-text search across the extracted text of every EWD diagram page — finds wire colors, connector/pin IDs, splice and ground points, and signal labels printed *inside* the schematics. Requires the one-time index built by `index_ocr_data.bat`. |
+| **`get_ewd_page_text`** | `page` *(required)*, `publication_id` *(optional)*, `kind` *(optional)* | Returns the full extracted text of one EWD page (schematic or placement book), e.g. to read every wire and connector label on a circuit page. |
+| **`ocr_vida_graphic`** | `graphic_path` *(required)*, `refresh` *(optional)* | Returns the OCR text of a graphic embedded in a VIDA workshop document (torque tables, adjustment illustrations); uses the pre-built OCR cache and recognizes on demand with Tesseract-OCR when installed. |
+
+##### 🔍 EWD & Workshop-Manual OCR Data Layer (Offline Page-Text Index)
+
+The EWD navigation tables only know component names and page numbers — the text *printed inside* the diagram pages (wire colors, connector/pin IDs, splice and ground points, signal names) is extracted by a separate, fully offline indexing pass:
+
+```cmd
+index_ocr_data.bat            :: index every installed EWD publication (incremental, re-runnable)
+index_ocr_data.bat status     :: show what is already indexed
+```
+
+- **How it works**: `tools\vida-ocr\VidaOcrIndexer.exe` (compiled by `build.bat`) reads the embedded text layer of each `US_Eng\<pub>\images\*.pdf` — schematic book `<pub>.pdf` and placement book `<pub>lop.pdf` — with a pure C# PDF parser (no external libraries, no rasterization) and writes plain-text sidecars to `US_Eng\<pub>\images\ocr\<pdfName>.ocr.txt`. `VidaMcp.exe` only reads and searches those sidecars, so AI responses stay fast and 100% offline.
+- **Incremental**: only PDFs newer than their sidecar are re-extracted (`--force` re-indexes everything; `--pub <id>` limits the run to one publication).
+- **Workshop-manual graphics**: torque tables and illustrations stored in the `imagerepository` database are served by `ocr_vida_graphic` from a pre-built cache (`index_ocr_data.bat index-images`) or recognized on demand. This is the only step that uses an external engine: optional **Tesseract-OCR** (e.g. `winget install UB-Mannheim.TesseractOCR`). The EWD books themselves never need it.
 
 #### 3. Example Prompts & Interactive Troubleshooting Workflows
 
@@ -440,7 +456,7 @@ flowchart TD
         Server["MCP Server (JSON-RPC stdio)"]
         Router{"Tool Dispatcher"}
         LiveTools["Live Telemetry Tools\n(dice_status, scan_network,\nread_active_dtcs, clear_dtcs,\nread_parameters)"]
-        OfflineTools["Technical Library Tools\n(lookup_dtc, search_repair_manual,\nsearch_parts_catalog, get_wiring_schematic)"]
+        OfflineTools["Technical Library Tools\n(lookup_dtc, search_repair_manual,\nsearch_parts_catalog, get_wiring_schematic,\nsearch_ewd_page_text, ocr_vida_graphic)"]
     end
 
     subgraph OpenVIDAApp["OpenVIDA (VidaLauncher.exe) - Exclusive DiCE Owner"]
@@ -451,7 +467,7 @@ flowchart TD
 
     subgraph LocalDB["Local Factory Databases (Offline)"]
         SQL["SQL Express (servicerep_en-US, EPC, DiagSwdl)"]
-        EWD["EWD TSV & Vector PDF Navigation Indices"]
+        EWD["EWD TSV, Vector PDFs & OCR Text Sidecars"]
     end
 
     subgraph Vehicle["Physical Vehicle"]
@@ -481,7 +497,7 @@ flowchart TD
    - If `VidaLauncher` is closed, `VidaMcp.exe` intercepts the call and returns an informative prompt guiding the user to start OpenVIDA, completely avoiding device contention or unhandled exceptions.
 
 2. **Technical Library Path (Direct & 100% Offline)**:
-   - When the AI invokes `lookup_dtc`, `search_repair_manual`, `get_repair_document`, `get_wiring_schematic`, `search_parts_catalog`, `decode_vin`, or `list_ecus`, `VidaMcp.exe` queries the local SQL Express databases and EWD navigation tables directly.
+   - When the AI invokes `lookup_dtc`, `search_repair_manual`, `get_repair_document`, `get_wiring_schematic`, `search_ewd_page_text`, `get_ewd_page_text`, `ocr_vida_graphic`, `search_parts_catalog`, `decode_vin`, or `list_ecus`, `VidaMcp.exe` queries the local SQL Express databases, EWD navigation tables and OCR text sidecars directly.
    - Queries execute with sub-millisecond latency and require neither an active car connection nor `VidaLauncher` to be running.
 
 ---
@@ -528,15 +544,22 @@ openvida/
 │   │   ├── ServiceManualsTab.cs     # Genuine Workshop Repair Manuals (Function Groups 0-9)
 │   │   ├── PartsCatalogTab.cs       # Electronic Parts Catalog (EPC)
 │   │   └── WiringDiagramsTab.cs     # Edge WebView2 Wiring Diagram viewer
+│   ├── Ocr/                         # Offline OCR data layer (shared by VidaMcp + indexer)
+│   │   ├── OcrStore.cs              # Sidecar storage, install-root resolution, cache naming
+│   │   ├── PdfTextExtractor.cs      # Pure C# PDF text-layer extractor (no external libs)
+│   │   ├── TesseractOcr.cs          # Optional Tesseract-OCR wrapper for manual graphics
+│   │   └── VidaOcrIndexer.cs        # CLI indexer (index-ewd / index-images / status)
 │   ├── Installer/                   # Standalone Windows Setup Wizard
 │   │   └── OpenVidaSetup.cs         # Self-contained 4-step Setup Wizard & SQL configurator
 │   ├── Testing/                     # Automated regression testing
 │   │   └── AutomatedTestRunner.cs   # Visual round-trip screenshot regression runner
 │   └── IsoView/                     # Vector graphics subsystem
 │       └── DummyIsoView.cs          # Native GDI+ CGM vector network map
-├── build.bat                        # 1-click native compiler (VidaLauncher + VidaMcp + OpenVidaSetup)
+├── build.bat                        # 1-click native compiler (VidaLauncher + VidaMcp + OCR indexer + OpenVidaSetup)
 ├── pack_data.bat                    # Prerequisite VIDA data archive packer (.7z)
 ├── run_diagnostics.bat              # Service checker and application launcher
+├── index_ocr_data.bat               # One-click EWD text-layer index for the MCP OCR tools
+├── tests/                           # Headless regression tests (run_manual_tests.bat, run_ocr_tests.bat)
 ├── OpenVidaSetup.exe                # Compiled standalone Windows Setup Wizard
 └── README.md                        # Documentation
 ```
